@@ -1,0 +1,18 @@
+name = "lvyou-console"
+main = "src/index.js"
+compatibility_date = "2026-11-28"
+
+# 只用 KV，不用 D1 / R2
+[[kv_namespaces]]
+binding = "KV"
+id = "替换为你的 KV namespace ID"
+preview_id = "替换为你的预览 KV ID（可选）"
+
+[vars]
+# NAS 隧道暴露的 agent 地址，例如 https://agent.example.com
+AGENT_URL = "https://agent.example.com"
+
+# 下面这些用 wrangler secret put 设置，不要写在这里：
+#   ADMIN_TOKEN   页面访问口令
+#   AGENT_TOKEN   agent 校验口令（与 NAS agent 的 AGENT_TOKEN 一致）
+#   WECOM_KEY     企微机器人 key（也可在页面里按卡配置）
