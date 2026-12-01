@@ -15,12 +15,16 @@ os.environ.setdefault("TIMEOUT", "2")
 BOARD_IP = "10.0.0.1"  # 合法内网 IP；transport 把它重定向到本地 mock 端口
 
 STATE = {
-    "profile": "OLD_HOST=1\nKEEP=2\n",
+    "profile": "OLD_HOST=1\nKEEP=2\n~~--==~~--==\n501\n{\"msgtype\":\"text\",\"text\":{\"content\":\"old\"}}\n",
     "forward": {},
     "wifi": None,
     "sim": None,
     "sms": None,
     "dial": None,
+    "reboot": 0,
+    "pwd_admin": None,
+    "pwd_user": None,
+    "settings": {"cirn1": "2", "cimd1": "2", "cims1": "10", "sqgl": "30", "qcsq": "0"},
 }
 
 
@@ -63,6 +67,9 @@ class Board(BaseHTTPRequestHandler):
         if u.path == "/mgr" and q.get("a") == "sendsms":
             STATE["sms"] = (q.get("sid"), q.get("phone"), q.get("content"))
             return self._json({"success": True})
+        if u.path == "/mgr" and q.get("a") == "devRestart":
+            STATE["reboot"] += 1
+            return self._json({"success": True})
         return self._json({"success": True})
 
     def do_POST(self):
@@ -95,6 +102,17 @@ class Board(BaseHTTPRequestHandler):
                 return self._json({"success": True})
             if a == "updatePhnum":
                 STATE["sim"] = (form.get("sim1Phnum"), form.get("sim2Phnum"))
+                return self._json({"success": True})
+            if a == "saveAdminPwd":
+                STATE["pwd_admin"] = form.get("newadminpwd1")
+                return self._json({"success": True})
+            if a == "saveUserPwd":
+                STATE["pwd_user"] = form.get("userpwd")
+                return self._json({"success": True})
+            if a == "getHtmlData_boardParams":
+                return self._json({"success": True, "data": dict(STATE["settings"])})
+            if a == "saveBoardParams":
+                STATE["settings"].update(form)
                 return self._json({"success": True})
         return self._json({"success": True})
 
@@ -175,6 +193,37 @@ def run():
 
     for action in ("ota-check", "ota-upgrade", "status"):
         check(action, cmd(action).json().get("ok"))
+
+    # 新动作：备份 / 重启 / 密码 / 运行参数 / 模板
+    r = cmd("backup").json()
+    check("backup", r.get("ok") and r.get("length", 0) > 0, r.get("length"))
+
+    r = cmd("reboot").json()
+    check("reboot", r.get("ok") and STATE["reboot"] == 1, STATE["reboot"])
+
+    r = cmd("pwd-admin", new_pwd="newpass123", old_pwd="admin").json()
+    check("pwd admin", r.get("ok") and STATE["pwd_admin"] == "newpass123", STATE["pwd_admin"])
+
+    r = cmd("pwd-user", new_pwd="123456").json()
+    check("pwd user", r.get("ok") and STATE["pwd_user"] == "123456", STATE["pwd_user"])
+
+    r = cmd("settings-read").json()
+    check("settings read", r.get("ok") and r["raw"]["data"].get("cimd1") == "2", r)
+
+    r = cmd("settings-write", settings={"cimd1": "3", "cims1": "12", "bad_key": "x"}).json()
+    check("settings write", r.get("ok") and STATE["settings"]["cimd1"] == "3"
+          and STATE["settings"]["cims1"] == "12" and "bad_key" not in STATE["settings"], STATE["settings"])
+
+    bad_settings = cmd("settings-write", settings={"cimd1": "9"})
+    check("settings invalid rejected", bad_settings.status_code == 400, bad_settings.status_code)
+
+    r = cmd("template-read").json()
+    check("template read", r.get("ok") and "501" in r.get("templates", {}), list(r.get("templates", {}))[:5])
+
+    new_tpl = json.dumps({"msgtype": "text", "text": {"content": "NEW {{smsBd}}"}})
+    r = cmd("template-patch", templates={"501": new_tpl}).json()
+    check("template patch", r.get("ok") and "501" in r.get("changed", [])
+          and "NEW {{smsBd}}" in STATE["profile"], (r, STATE["profile"][:150]))
 
     bad = client.post("/cmd/sms", json={"ip": "8.8.8.8", "phone": "1", "content": "x"}, headers=H)
     check("SSRF blocked", bad.status_code == 400, bad.status_code)

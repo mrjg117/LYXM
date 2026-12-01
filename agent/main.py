@@ -192,6 +192,13 @@ class CmdReq(BaseModel):
     tts_times: int = 2
     tts_pause: int = 1
     after_action: int = 1
+    # 密码
+    old_pwd: str = ""
+    new_pwd: str = ""
+    # 来电应答 / 运行参数
+    settings: dict = {}
+    # 消息模板 patch
+    templates: dict = {}
 
 
 @app.post("/cmd/{action}")
@@ -311,6 +318,147 @@ def cmd(action: str, req: CmdReq, x_agent_token: Optional[str] = Header(None)):
         if action == "status":
             r = _client.get(f"http://{ip}/mgr", auth=auth)
             return {"ok": r.status_code == 200, "raw": _safe_json(r)}
+
+        # ---------- 重启 ----------
+        if action == "reboot":
+            r = _client.get(
+                f"http://{ip}/mgr",
+                params={"a": "devRestart"},
+                auth=auth, timeout=TIMEOUT + 5,
+            )
+            return {"ok": r.status_code == 200, "raw": _safe_json(r)}
+
+        # ---------- 改密码 ----------
+        if action == "pwd-admin":
+            if not req.new_pwd or len(req.new_pwd) < 4:
+                raise HTTPException(400, "新管理密码至少 4 字符")
+            r = _client.post(
+                f"http://{ip}/mgr",
+                params={"a": "saveAdminPwd"},
+                data={"oldadminpwd": req.old_pwd,
+                      "newadminpwd1": req.new_pwd, "newadminpwd2": req.new_pwd},
+                auth=auth, timeout=TIMEOUT + 5,
+            )
+            # 改成功后当前会话密码失效，返回明确提示
+            return {"ok": r.status_code == 200, "raw": _safe_json(r),
+                    "note": "若成功，请用新密码重新扫描/操作"}
+
+        if action == "pwd-user":
+            if not req.new_pwd or len(req.new_pwd) < 4:
+                raise HTTPException(400, "新用户密码至少 4 字符")
+            r = _client.post(
+                f"http://{ip}/mgr",
+                params={"a": "saveUserPwd"},
+                data={"userpwd": req.new_pwd},
+                auth=auth, timeout=TIMEOUT + 5,
+            )
+            return {"ok": r.status_code == 200, "raw": _safe_json(r)}
+
+        # ---------- 配置备份（只读导出） ----------
+        if action == "backup":
+            profile = read_profile(ip, req.user, req.password)
+            return {"ok": bool(profile), "profile": profile,
+                    "length": len(profile), "ip": ip}
+
+        # ---------- 运行参数（来电应答/时长/响铃等）读改写 ----------
+        if action == "settings-read":
+            keys = ["devId_stra", "devName_stra", "daily_rst", "daily_rst_iv",
+                    "cirn1", "cims1", "cimd1", "cirn2", "cims2", "cimd2",
+                    "sqgl", "qcsq"]
+            body = "keys=" + json.dumps({"keys": keys}, ensure_ascii=False)
+            r = _client.post(
+                f"http://{ip}/mgr", params={"a": "getHtmlData_boardParams"},
+                content=body.encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                auth=auth, timeout=TIMEOUT + 5,
+            )
+            return {"ok": r.status_code == 200, "raw": _safe_json(r)}
+
+        if action == "settings-write":
+            allowed = {"devId_stra", "devName_stra", "daily_rst", "daily_rst_iv",
+                       "cirn1", "cims1", "cimd1", "cirn2", "cims2", "cimd2",
+                       "sqgl", "qcsq"}
+            patch = {k: str(v) for k, v in (req.settings or {}).items() if k in allowed}
+            if not patch:
+                raise HTTPException(400, "无有效设置项")
+            # cimd 0-3；cims 建议 <=15；qcsq 0 或 20~99999
+            for k in ("cimd1", "cimd2"):
+                if k in patch and patch[k] not in ("0", "1", "2", "3"):
+                    raise HTTPException(400, f"{k} 只能是 0/1/2/3")
+            for k in ("cims1", "cims2"):
+                if k in patch:
+                    v = int(patch[k])
+                    if v < 1 or v > 600:
+                        raise HTTPException(400, f"{k} 超出 1~600")
+            if "qcsq" in patch:
+                v = int(patch["qcsq"])
+                if v != 0 and not (20 <= v <= 99999):
+                    raise HTTPException(400, "qcsq 只能是 0 或 20~99999")
+            # 先读回现有值，只覆盖指定字段，其余原样写回（跨型号安全）
+            keys = ["devId_stra", "devName_stra", "daily_rst", "daily_rst_iv",
+                    "cirn1", "cims1", "cimd1", "cirn2", "cims2", "cimd2",
+                    "sqgl", "qcsq"]
+            body = "keys=" + json.dumps({"keys": keys}, ensure_ascii=False)
+            rr = _client.post(
+                f"http://{ip}/mgr", params={"a": "getHtmlData_boardParams"},
+                content=body.encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                auth=auth, timeout=TIMEOUT + 5,
+            )
+            current = (_safe_json(rr) or {}).get("data", {}) or {}
+            current.update(patch)
+            r = _client.post(
+                f"http://{ip}/mgr", params={"a": "saveBoardParams"},
+                data=current, auth=auth, timeout=TIMEOUT + 8,
+            )
+            return {"ok": r.status_code == 200, "raw": _safe_json(r),
+                    "changed": patch}
+
+        # ---------- 消息模板 patch（只改指定 ID 段，其余原样保留） ----------
+        if action == "template-patch":
+            tpls = req.templates or {}
+            if not tpls:
+                raise HTTPException(400, "无模板内容")
+            # key 必须是消息 ID（数字），value 是 JSON 字符串
+            for k, v in tpls.items():
+                if not str(k).isdigit() or not isinstance(v, str) or len(v) > 8000:
+                    raise HTTPException(400, "模板格式不合法（ID 需为数字，内容 <8000 字）")
+                try:
+                    json.loads(v)  # 必须是合法 JSON
+                except Exception:
+                    raise HTTPException(400, f"模板 {k} 不是合法 JSON")
+            profile = read_profile(ip, req.user, req.password)
+            if not profile:
+                return {"ok": False, "error": "读取配置失败"}
+            parts = re.split(r'(~~--==~~--==)', profile)
+            changed = []
+            for i, seg in enumerate(parts):
+                m = re.match(r'\s*(\d{3})\s*\n', seg)
+                if m and m.group(1) in tpls:
+                    mid = m.group(1)
+                    parts[i] = "\n" + mid + "\n" + tpls[mid] + "\n"
+                    changed.append(mid)
+            missing = [k for k in tpls if k not in changed]
+            after = "".join(parts)
+            result = {"ok": True, "changed": changed, "missing": missing,
+                      "before_len": len(profile), "after_len": len(after)}
+            if changed:
+                result["written"] = write_profile(ip, req.user, req.password, after)
+                result["ok"] = bool(result["written"])
+            return result
+
+        if action == "template-read":
+            profile = read_profile(ip, req.user, req.password)
+            if not profile:
+                return {"ok": False, "error": "读取配置失败"}
+            parts = re.split(r'~~--==~~--==', profile)
+            templates = {}
+            for seg in parts:
+                m = re.match(r'\s*(\d{3})\s*\n', seg)
+                if m:
+                    body_seg = seg[m.end():].strip()
+                    templates[m.group(1)] = body_seg
+            return {"ok": True, "templates": templates}
 
         raise HTTPException(400, f"未知 action: {action}")
     except HTTPException:

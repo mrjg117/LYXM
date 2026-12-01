@@ -42,6 +42,9 @@ const agentCall = async (env, path, options = {}) => {
   const headers = new Headers(options.headers || {});
   headers.set("Content-Type", "application/json");
   if (env.AGENT_TOKEN) headers.set("X-Agent-Token", env.AGENT_TOKEN);
+  // Cloudflare Access Service Token：若 agent 域名挂了 Access，带机器身份头
+  if (env.ACCESS_CLIENT_ID) headers.set("CF-Access-Client-Id", env.ACCESS_CLIENT_ID);
+  if (env.ACCESS_CLIENT_SECRET) headers.set("CF-Access-Client-Secret", env.ACCESS_CLIENT_SECRET);
   const r = await fetch(base + path, { ...options, headers });
   const text = await r.text();
   let body;
@@ -234,7 +237,8 @@ export default {
       const extra = {};
       const keys = ["phone", "content", "wifi_ssid", "wifi_pwd", "sim1", "sim2",
                     "method", "forward", "pattern", "replacement", "flags", "preview",
-                    "profile", "tts", "duration", "tts_times", "tts_pause", "after_action"];
+                    "profile", "tts", "duration", "tts_times", "tts_pause", "after_action",
+                    "old_pwd", "new_pwd", "settings", "templates"];
       for (const k of keys) if (b[k] !== undefined) extra[k] = b[k];
 
       const results = [];
@@ -269,6 +273,54 @@ function mask(s) {
   if (!s) return "";
   return s.length <= 8 ? "****" : s.slice(0, 4) + "****" + s.slice(-4);
 }
+
+// ---------------- 通道与模板预设 ----------------
+// method 编号来自真机 X31v158/X32v162 页面实测（注意 11 是企微+来电接听录音，13 才是钉钉）
+const CHANNELS = [
+  { m: "90", name: "自定义 WEB 接口 (v1)", fields: ["LYWEB_API_URL"] },
+  { m: "10", name: "企业微信群 Webhook", fields: ["WDF_CWH_URL1"] },
+  { m: "11", name: "企业微信 + 来电接听录音", fields: ["WDF_CWH_URL1", "telRecordUrl"] },
+  { m: "13", name: "钉钉群 Webhook", fields: ["WDF_CWH_URL1"] },
+  { m: "16", name: "飞书群 Webhook", fields: ["WDF_CWH_URL1"] },
+  { m: "22", name: "Server酱 3", fields: ["SC3_URL"] },
+  { m: "21", name: "Server酱 Turbo", fields: ["SCT_SEND_KEY"] },
+  { m: "30", name: "PushPlus", fields: ["PPToken"] },
+  { m: "35", name: "WxPusher", fields: ["WPappToken", "WPUID", "WPTopicId"] },
+  { m: "1", name: "Bark", fields: ["BARK_DEVICE_KEY0"] },
+  { m: "8", name: "SMTP 邮件", fields: ["SMTP_SERVER", "SMTP_PORT", "SMTP_ACCOUNT", "SMTP_PASSWORD", "SMTP_TO_EMAIL"] },
+  { m: "0", name: "开发者模式", fields: [] },
+];
+
+// 简洁模板预设：只用板子默认系统字段，用户不需要自定义字段
+const TPL_PRESETS = {
+  "501": { name: "短信 · 简洁", body: JSON.stringify({
+    msgtype: "text",
+    text: { content: "【{{msIsdn}}】{{smsBd}}\n{{phNum}} · {{scName}} · {{smsTs|$ts2yyyymmddhhmmss('-',':')}}" }
+  }, null, 2) },
+  "603": { name: "来电 · 简洁", body: JSON.stringify({
+    msgtype: "text",
+    text: { content: "【未接来电】{{phNum}}\n{{telStartTs|$ts2hhmmss(':')}} · SIM{{slot}}" }
+  }, null, 2) },
+  "695": { name: "录音 · 语音", body: JSON.stringify({
+    msgtype: "voice", voice: { media_id: "{{telMediaId}}" }
+  }, null, 2) },
+  "100": { name: "上线 · WiFi", body: JSON.stringify({
+    msgtype: "text", text: { content: "【上线】{{devId}} · WiFi {{ssid}}" }
+  }, null, 2) },
+  "101": { name: "上线 · 卡1", body: JSON.stringify({
+    msgtype: "text", text: { content: "【上线】{{devId}} · 卡1 {{msIsdn}} · {{ip}}" }
+  }, null, 2) },
+  "102": { name: "上线 · 卡2", body: JSON.stringify({
+    msgtype: "text", text: { content: "【上线】{{devId}} · 卡2 {{msIsdn}} · {{ip}}" }
+  }, null, 2) },
+};
+const TPL_IDS = [
+  ["501", "新短信"], ["502", "短信外发成功"], ["503", "送达报告"],
+  ["603", "来电挂断"], ["601", "来电振铃"], ["602", "来电接通"],
+  ["695", "录音上报"], ["696", "录音失败"],
+  ["100", "WiFi上线"], ["101", "卡1上线"], ["102", "卡2上线"],
+  ["204", "SIM就绪"], ["205", "SIM弹出"], ["209", "SIM错误"],
+];
 
 // ---------------- 页面 ----------------
 function htmlPage() {
@@ -350,17 +402,43 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 <input id="duser" placeholder="设备用户 admin" style="width:130px"><input id="dpass" placeholder="设备密码 admin" style="width:130px">
 <button onclick="scan()">扫描设备</button><input id="wkey" class="grow" placeholder="默认企微 key（留空用环境变量 WECOM_KEY）">
 <button class="ghost" onclick="saveCfg()">保存配置</button></div>
-<section class="panel"><div class="tabs"><button class="tab active" id="tabSms" onclick="setMode('sms')">发短信</button><button class="tab" id="tabDial" onclick="setMode('dial')">TTS 拨号</button></div>
-<div class="msg-row" id="msgSms"><input id="smsPhone" placeholder="目标手机号" style="width:150px"><input id="smsText" class="grow" placeholder="短信内容">
-<select id="slot"><option value="1">卡1</option><option value="2">卡2</option></select><button onclick="batch('sms')">批量发短信</button></div>
-<div class="msg-row" id="msgDial" style="display:none"><input id="ttsPhone" placeholder="目标手机号" style="width:150px"><input id="ttsText" class="grow" placeholder="播报内容">
-<input id="ttsDur" placeholder="时长" style="width:70px"><input id="ttsTimes" placeholder="次数" style="width:60px"><input id="ttsPause" placeholder="间隔" style="width:60px"><input id="ttsAfter" placeholder="after" style="width:60px">
-<button class="danger" onclick="batch('dial')">批量拨号</button></div></section>
+<section class="panel"><div class="tabs">
+<button class="tab active" id="tabQuick" onclick="setMode('quick')">快速短信</button>
+<button class="tab" id="tabChannel" onclick="setMode('channel')">转发通道</button>
+<button class="tab" id="tabCall" onclick="setMode('call')">语音 / 来电</button>
+<button class="tab" id="tabTpl" onclick="setMode('tpl')">转发模板</button>
+<button class="tab" id="tabBasic" onclick="setMode('basic')">基础管理</button>
+</div>
+<div id="modeQuick"><div class="msg-row"><input id="smsPhone" placeholder="目标手机号" style="width:160px"><input id="smsText" class="grow" placeholder="短信内容（验证码等）">
+<select id="slot"><option value="1">卡1</option><option value="2">卡2</option></select><button onclick="batch('sms')">批量发短信</button></div></div>
+<div id="modeChannel" style="display:none">
+<div class="msg-row"><select id="method" style="width:260px"></select><button class="ghost sm" onclick="pointToConsole()">指向本控制台</button><button class="ghost sm" onclick="channelFields()">填入通道字段</button><button onclick="batch('forward-set')">批量写通道</button></div>
+<label style="display:block;font-size:12px;color:var(--mut);margin:10px 0 4px">通道参数（key=value，每行一个）</label>
+<textarea id="forwardJson" style="min-height:90px" placeholder='{"WDF_CWH_URL1":"https://qyapi.weixin.qq.com/..."}'></textarea>
+<p class="hint" style="margin-top:6px">选通道后点「填入通道字段」生成模板，再改地址/key。method=11 为企业微信+来电接听录音。</p></div>
+<div id="modeCall" style="display:none">
+<div class="msg-row" style="margin-bottom:8px"><label style="font-size:12px;color:var(--mut)">接听方式</label><select id="cimd" style="width:150px"><option value="0">不接听</option><option value="1">自动接听</option><option value="2" selected>接听并录音</option><option value="3">自动挂断</option></select>
+<label style="font-size:12px;color:var(--mut)">响铃 N 声</label><input id="cirn" value="2" style="width:60px">
+<label style="font-size:12px;color:var(--mut)">最大时长(秒)</label><input id="cims" value="12" style="width:70px">
+<label style="font-size:12px;color:var(--mut)">卡</label><select id="callSlot" style="width:80px"><option value="1">卡1</option><option value="2">卡2</option><option value="both">双卡</option></select>
+<button onclick="writeCall()">批量设置来电</button></div>
+<p class="hint">录音建议 ≤15 秒。启用录音需把通道切到 method=11（企业微信+来电接听录音），录音以语音消息发到群。板子本身不支持语音转文字。</p></div>
+<div id="modeTpl" style="display:none">
+<div class="msg-row"><select id="tplId" style="width:200px" onchange="loadTpl()"></select><select id="tplPreset" style="width:180px"></select>
+<button class="ghost sm" onclick="applyTplPreset()">套用预设</button><button onclick="writeTpl()">批量写入模板</button><button class="ghost sm" onclick="batch('template-read')">读取当前模板</button></div>
+<textarea id="tplBody" style="min-height:150px;margin-top:8px" placeholder='{"msgtype":"text","text":{"content":"【{{msIsdn}}】{{smsBd}}"}}'></textarea>
+<p class="hint" style="margin-top:6px">只改选中消息 ID 的模板，其他段和型号差异字段原样保留。用 {{系统字段}} 引用，字段列表见下方「系统参数」。</p></div>
+<div id="modeBasic" style="display:none">
+<div class="msg-row" style="margin-bottom:8px">
+<button class="ghost sm" onclick="openModal('numbers')">改号码 / 备注</button><button class="ghost sm" onclick="openModal('wifi')">WiFi</button>
+<button class="ghost sm" onclick="openModal('ota')">OTA</button><button class="ghost sm" onclick="openModal('pwd')">改密码</button>
+<button class="ghost sm" onclick="batch('backup')">备份配置</button><button class="danger sm" onclick="confirmReboot()">重启</button></div>
+<div class="msg-row"><button class="ghost sm" onclick="batch('settings-read')">读取运行参数</button><button class="ghost sm" onclick="openModal('settings')">来电应答/运行参数</button>
+<button class="ghost sm" onclick="openModal('config')">高级：正则替换</button><button class="ghost sm" onclick="openModal('manage')">清单</button><button class="danger sm" onclick="deleteSel()">删除</button></div></div>
+</section>
 <div class="toolbar"><div class="toolbar-l"><input id="search" placeholder="搜索设备 / IP / 分组 / 号码" style="width:230px">
 <select id="groupFilter" style="width:130px"><option value="">全部分组</option></select></div>
-<div class="toolbar-r"><button class="ghost sm" onclick="openModal('wifi')">WiFi</button><button class="ghost sm" onclick="openModal('ota')">OTA</button>
-<button class="sm" onclick="openModal('config')">批量设置</button><button class="ghost sm" onclick="openModal('numbers')">号码</button>
-<button class="ghost sm" onclick="openModal('manage')">清单</button><button class="danger sm" onclick="deleteSel()">删除</button></div></div>
+<div class="toolbar-r"><button class="ghost sm" onclick="openModal('tplFields')">系统字段</button><button class="sm" onclick="openModal('basic')">批量设置</button><button class="ghost sm" onclick="openModal('manage')">清单</button></div></div>
 <div class="selbar"><label class="cbx"><input type="checkbox" id="selAll" onchange="toggleAll()"> 全选</label><span id="selCount">已选择 0 台</span></div>
 <div class="tabbar"><button class="active">设备列表 (<span id="devCount">0</span>)</button><button onclick="openModal('numbers')">号码列表 (<span id="simCount">0</span>)</button></div>
 <div class="cards" id="cards"></div>
@@ -368,14 +446,42 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 </main>
 <div class="mask" id="mask"><div class="modal"><div class="mhead"><h3 id="mTitle"></h3><button class="sm ghost" onclick="closeModal()">关闭</button></div><div class="mbody" id="mBody"></div><div class="mfoot" id="mFoot"></div></div></div>
 <script>
+const CHANNELS=${JSON.stringify(CHANNELS)};
+const TPL_PRESETS=${JSON.stringify(TPL_PRESETS)};
+const TPL_IDS=${JSON.stringify(TPL_IDS)};
 const $=id=>document.getElementById(id);const val=id=>{const e=$(id);return e?e.value:''};
 let TOKEN=localStorage.getItem('lc_token')||''; $('token').value=TOKEN;
-let DEVS=[],RULES={},SEL=new Set(),MODE='sms';
+let DEVS=[],RULES={},SEL=new Set(),MODE='quick',TPLS={};
 function log(s){$('log').textContent+=(typeof s==='string'?s:JSON.stringify(s,null,1))+'\\n';$('log').scrollTop=1e9;}
 async function api(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Admin-Token':TOKEN},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;}
 function saveToken(){TOKEN=$('token').value;localStorage.setItem('lc_token',TOKEN);log('口令已设置');load();}
 function toggleTheme(){document.body.classList.toggle('light');}
-function setMode(m){MODE=m;$('msgSms').style.display=m==='sms'?'flex':'none';$('msgDial').style.display=m==='dial'?'flex':'none';$('tabSms').classList.toggle('active',m==='sms');$('tabDial').classList.toggle('active',m==='dial');}
+function setMode(m){MODE=m;
+['Quick','Channel','Call','Tpl','Basic'].forEach(k=>{const e=$('mode'+k);if(e)e.style.display=(k.toLowerCase()===m)?'block':'none';});
+['Quick','Channel','Call','Tpl','Basic'].forEach(k=>{const e=$('tab'+k);if(e)e.classList.toggle('active',k.toLowerCase()===m);});
+if(m==='channel'&&!$('method').options.length)initChannels();
+if(m==='tpl'&&!$('tplId').options.length)initTpls();}
+function initChannels(){const sel=$('method');sel.innerHTML=CHANNELS.map(c=>'<option value="'+c.m+'">'+c.m+' · '+c.name+'</option>').join('');}
+function channelFields(){const c=CHANNELS.find(x=>x.m===$('method').value);if(!c)return;const o={};c.fields.forEach(k=>o[k]='');$('forwardJson').value=JSON.stringify(o,null,2);log('已生成 '+c.name+' 字段模板');}
+function initTpls(){$('tplId').innerHTML=TPL_IDS.map(x=>'<option value="'+x[0]+'">'+x[0]+' · '+x[1]+'</option>').join('');
+$('tplPreset').innerHTML='<option value="">-- 预设模板 --</option>'+Object.entries(TPL_PRESETS).map(([k,v])=>'<option value="'+k+'">'+v.name+'</option>').join('');loadTpl();}
+function loadTpl(){const id=val('tplId'),p=TPL_PRESETS[id];$('tplBody').value=(TPLS[id]&&TPLS[id].body)||(p?p.body:'');}
+function applyTplPreset(){const id=val('tplId'),p=TPL_PRESETS[val('tplPreset')];if(!p)return log('该消息 ID 无预设');$('tplBody').value=p.body;log('已套用预设：'+p.name+'（点「批量写入模板」生效）');}
+async function writeTpl(){const ids=selIds();if(!ids.length)return log('未选择设备');const id=val('tplId'),body=val('tplBody');if(!id||!body)return log('请选择消息 ID 并填写模板');
+try{JSON.parse(body);}catch(e){return log('模板不是合法 JSON：'+e.message)}
+if(!confirm('批量写入 '+ids.length+' 台的消息 '+id+' 模板？其他模板和配置不会改动。'))return;
+try{const j=await api('/api/batch','POST',{action:'template-patch',ids,templates:{[id]:body}});log(j.results);}catch(e){log('失败：'+e.message)}}
+async function writeCall(){const ids=selIds();if(!ids.length)return log('未选择设备');const slot=val('callSlot');const cimd=val('cimd'),cirn=val('cirn'),cims=val('cims');
+if(+cims>15&&!confirm('录音时长 '+cims+' 秒 >15 秒，可能上报失败。继续？'))return;
+const settings={};[slot==='both'?1:+slot].forEach(n=>{settings['cimd'+n]=cimd;settings['cirn'+n]=cirn;settings['cims'+n]=cims;});
+try{const j=await api('/api/batch','POST',{action:'settings-write',ids,settings});log(j.results);}catch(e){log('失败：'+e.message)}}
+async function confirmReboot(){const ids=selIds();if(!ids.length)return log('未选择设备');if(!confirm('确认重启 '+ids.length+' 台？重启期间设备离线，请勿做其他操作。'))return;
+try{const j=await api('/api/batch','POST',{action:'reboot',ids});log(j.results);}catch(e){log('失败：'+e.message)}}
+async function writeSettings(){const ids=selIds();if(!ids.length)return log('未选择设备');const settings={};
+const map={sCimd1:'cimd1',sCims1:'cims1',sCimd2:'cimd2',sCims2:'cims2',sSqgl:'sqgl',sDaily:'daily_rst'};
+Object.entries(map).forEach(([el,key])=>{const v=val(el);if(v!=='')settings[key]=v;});
+if(!Object.keys(settings).length)return log('未填写任何设置项');
+try{const j=await api('/api/batch','POST',{action:'settings-write',ids,settings});log(j.results);}catch(e){log('失败：'+e.message)}}
 async function load(){try{const s=await api('/api/state');DEVS=s.devices;RULES=s.rules;
 $('cidr').value=s.config.scanCidr||'192.168.1.0/24';$('duser').value=s.config.deviceUser||'admin';$('dpass').value=s.config.devicePass||'admin';$('wkey').placeholder='默认 key：'+(s.config.defaultWecomKey||'环境变量 WECOM_KEY');
 if(!SEL.size)DEVS.forEach(d=>SEL.add(d.id||d.ip));
@@ -405,11 +511,14 @@ async function saveRules(){try{const inputs=[...document.querySelectorAll('[data
 function parseForward(){try{return JSON.parse(val('forwardJson')||'{}')}catch(e){throw new Error('转发字段不是合法 JSON：'+e.message)}}
 function pointToConsole(){const m=$('method');if(m)m.value='90';const f=$('forwardJson');if(f)f.value=JSON.stringify({LYWEB_API_URL:location.origin+'/hook/sms?t='+(TOKEN||'请填口令')},null,2);log('已填入本控制台地址，点「批量写转发」');}
 async function batch(action,preview){const ids=selIds();if(!ids.length)return log('未选择设备');let forward={};try{forward=action==='forward-set'?parseForward():{}}catch(e){return log(e.message)}
-const body={action,ids,slot:+(val('slot')||1),phone:action==='dial'?val('ttsPhone'):val('smsPhone'),content:val('smsText'),
+if(action==='pwd-admin'||action==='pwd-user'){if(!confirm('确认批量改 '+ids.length+' 台密码？改完原密码立即失效，务必记牢新密码。'))return;}
+const body={action,ids,slot:+(val('slot')||1),phone:val('smsPhone'),content:val('smsText'),
 wifi_ssid:val('wifiSsid'),wifi_pwd:val('wifiPwd'),sim1:val('sim1'),sim2:val('sim2'),method:val('method'),forward:forward,
 pattern:val('pattern'),replacement:val('replacement'),flags:val('flags'),preview:!!preview,
-tts:val('ttsText'),duration:+(val('ttsDur')||175),tts_times:+(val('ttsTimes')||0),tts_pause:+(val('ttsPause')||0),after_action:+(val('ttsAfter')||0)};
-try{log('批量 '+action+' '+ids.length+' 台…');const j=await api('/api/batch','POST',body);log(j.results);}catch(e){log('失败：'+e.message)}}
+old_pwd:val('oldPwd'),new_pwd:val('newPwd')};
+try{log('批量 '+action+' '+ids.length+' 台…');const j=await api('/api/batch','POST',body);
+if(action==='template-read'&&j.results&&j.results.length){const r=j.results.find(x=>x.ok&&x.templates);if(r){TPLS=r.templates;loadTpl();log('已读取 '+Object.keys(TPLS).length+' 段模板（显示第 1 台，写入会应用到全部选中设备）');}else log(j.results);}else log(j.results);
+}catch(e){log('失败：'+e.message)}}
 async function batchGroup(){const ids=selIds();if(!ids.length)return log('未选择设备');const g=val('groupName');DEVS.forEach(d=>{if(ids.includes(d.id||d.ip))d.group=g;});await saveDevices();closeModal();render();}
 async function deleteSel(){const ids=selIds();if(!ids.length)return log('未选择设备');if(!confirm('删除 '+ids.length+' 台？只删控制台记录，不影响板子'))return;try{const j=await api('/api/devices/delete','POST',{ids});log('已删除 '+j.removed+' 台');await load();}catch(e){log('失败：'+e.message)}}
 async function delOne(id){if(!confirm('删除 '+id+' 的控制台记录？'))return;await api('/api/devices/delete','POST',{ids:[id]});SEL.delete(id);await load();}
@@ -417,13 +526,31 @@ async function importDevs(){try{const j=await api('/api/devices/import','POST',{
 function exportDevs(){log(JSON.stringify(DEVS,null,2));}
 async function rename(id){const d=DEVS.find(x=>(x.id||x.ip)===id);if(!d)return;const v=prompt('设备名称',d.name||d.ip);if(v===null)return;d.name=v;await saveDevices();render();}
 async function setGroup(id){const d=DEVS.find(x=>(x.id||x.ip)===id);if(!d)return;const v=prompt('分组',d.group||'');if(v===null)return;d.group=v;await saveDevices();render();}
-function openModal(name){const titles={wifi:'批量改 WiFi',ota:'OTA 批量操作',config:'批量设置',numbers:'号码与转发规则',manage:'设备清单管理'};$('mTitle').textContent=titles[name]||'';
+function openModal(name){const titles={wifi:'批量改 WiFi',ota:'OTA 批量操作',config:'高级 · 正则替换',numbers:'号码与转发规则',manage:'设备清单管理',pwd:'批量改密码',settings:'运行参数 · 来电应答',tplFields:'系统字段参考',basic:'批量设置'};$('mTitle').textContent=titles[name]||'';
 let body='',foot='';
 if(name==='wifi'){body='<label>新 SSID</label><input id="wifiSsid" style="width:100%"><label>新密码</label><input id="wifiPwd" style="width:100%"><p class="hint" style="margin-top:10px">注意：若改的是板子当前联网的 AP，会导致断连。</p>';foot='<button class="ghost" onclick="closeModal()">取消</button><button onclick="batch(\\'wifi-set\\');closeModal()">批量写入</button>';}
 if(name==='ota'){body='<p class="hint">先检查版本，确认后再升级。</p>';foot='<button class="ghost" onclick="closeModal()">取消</button><button class="ghost" onclick="batch(\\'ota-check\\')">检查版本</button><button onclick="batch(\\'ota-upgrade\\')">批量升级</button>';}
-if(name==='config'){body='<label>SIM1 / SIM2 备注号</label><div class="row"><input id="sim1" placeholder="SIM1" style="width:45%"><input id="sim2" placeholder="SIM2" style="width:45%"></div><button class="sm ghost" onclick="batch(\\'sim-set\\')">批量写 SIM 号</button><hr style="border:0;border-top:1px solid var(--line);margin:16px 0">'+
-'<label>转发方式</label><div class="row"><select id="method" style="flex:1"><option value="90">90 本控制台 WEB 接口</option><option value="10">10 企业微信</option><option value="11">11 钉钉</option><option value="16">16 飞书</option><option value="21">21 Server酱 Turbo</option><option value="22">22 Server酱 3</option><option value="30">30 PushPlus</option><option value="35">35 WxPusher</option><option value="1">1 Bark</option><option value="8">8 SMTP</option><option value="0">0 关闭</option></select><button class="sm ghost" onclick="pointToConsole()">指向本控制台</button></div><label>转发字段 JSON</label><textarea id="forwardJson" placeholder=\\'{"WDF_CWH_URL1":"https://..."}\\'></textarea><button class="sm" onclick="batch(\\'forward-set\\')">批量写转发</button><hr style="border:0;border-top:1px solid var(--line);margin:16px 0">'+
-'<label>配置正则替换（先预览再写入）</label><div class="row"><input id="pattern" placeholder="正则" style="flex:1"><input id="replacement" placeholder="替换为" style="flex:1"><input id="flags" placeholder="标志" style="width:60px"></div><div class="row"><button class="sm ghost" onclick="batch(\\'config-read\\')">读取配置</button><button class="sm ghost" onclick="batch(\\'config-regex\\',true)">预览</button><button class="sm" onclick="batch(\\'config-regex\\')">替换并写入</button></div><p class="hint" style="margin-top:8px">写入是全量覆盖配置，务必先预览。</p>';foot='<button class="ghost" onclick="closeModal()">关闭</button>';}
+if(name==='config'){body='<label>配置正则替换（先预览再写入）</label><div class="row"><input id="pattern" placeholder="正则" style="flex:1"><input id="replacement" placeholder="替换为" style="flex:1"><input id="flags" placeholder="标志" style="width:60px"></div><div class="row"><button class="sm ghost" onclick="batch(\\'config-read\\')">读取配置</button><button class="sm ghost" onclick="batch(\\'config-regex\\',true)">预览</button><button class="sm" onclick="batch(\\'config-regex\\')">替换并写入</button></div><p class="hint" style="margin-top:8px">写入是全量覆盖配置，跨型号有差异，务必先预览。日常改配置请用「转发模板 / 来电应答」等受控入口。</p>';foot='<button class="ghost" onclick="closeModal()">关闭</button>';}
+if(name==='basic'){body='<label>SIM1 / SIM2 备注号</label><div class="row"><input id="sim1" placeholder="SIM1" style="width:45%"><input id="sim2" placeholder="SIM2" style="width:45%"></div><button class="sm ghost" onclick="batch(\\'sim-set\\')">批量写 SIM 号</button><hr style="border:0;border-top:1px solid var(--line);margin:16px 0">'+
+'<label>转发通道</label><div class="row"><select id="method2" style="flex:1"></select><button class="sm ghost" onclick="setMode(\\'channel\\');closeModal()">去通道页</button></div>'+
+'<p class="hint">通道和参数请在「转发通道」Tab 设置。</p>';foot='<button class="ghost" onclick="closeModal()">关闭</button>';
+setTimeout(()=>{const s=$('method2');if(s)s.innerHTML=CHANNELS.map(c=>'<option value="'+c.m+'">'+c.m+' · '+c.name+'</option>').join('');},0);}
+if(name==='pwd'){body='<p class="hint" style="margin-bottom:10px">改管理密码后当前密码立即失效。若改错，可用「系统配置管理」恢复出厂（勾选保留 WiFi/密码）或联系硬件支持。<b>建议先备份配置。</b></p>'+
+'<label>新密码（至少 4 字符）</label><input id="newPwd" type="password" style="width:100%">'+
+'<label>旧管理密码（改 admin 密码时必填）</label><input id="oldPwd" type="password" style="width:100%">'+
+'<p class="hint" style="margin-top:10px">两张卡共用同一 admin 密码。改用户密码不需要旧密码（出厂 000000）。</p>';
+foot='<button class="ghost" onclick="closeModal()">取消</button><button class="ghost" onclick="batch(\\'pwd-user\\');closeModal()">改用户密码</button><button class="danger" onclick="batch(\\'pwd-admin\\');closeModal()">改管理密码</button>';}
+if(name==='settings'){body='<p class="hint" style="margin-bottom:10px">只改你填的项，其他运行参数原样保留。点「读取运行参数」看当前值（结果在日志）。</p>'+
+'<div class="row"><label style="width:80px">卡1接听</label><select id="sCimd1" style="flex:1"><option value="0">不接听</option><option value="1">自动接听</option><option value="2">接听并录音</option><option value="3">自动挂断</option></select></div>'+
+'<div class="row"><label style="width:80px">卡1时长</label><input id="sCims1" placeholder="12 秒" style="flex:1"></div>'+
+'<div class="row"><label style="width:80px">卡2接听</label><select id="sCimd2" style="flex:1"><option value="0">不接听</option><option value="1">自动接听</option><option value="2">接听并录音</option><option value="3">自动挂断</option></select></div>'+
+'<div class="row"><label style="width:80px">卡2时长</label><input id="sCims2" placeholder="12 秒" style="flex:1"></div>'+
+'<div class="row"><label style="width:80px">短信查询</label><input id="sSqgl" placeholder="30 秒，0=关闭" style="flex:1"></div>'+
+'<div class="row"><label style="width:80px">定时重启</label><input id="sDaily" placeholder="1 或 0=关闭" style="flex:1"></div>';
+foot='<button class="ghost" onclick="closeModal()">取消</button><button class="ghost" onclick="batch(\\'settings-read\\')">读取</button><button onclick="writeSettings();closeModal()">批量写入</button>';}
+if(name==='tplFields'){body='<p class="hint">消息模板用 {{字段名}} 引用（注意是双花括号）。常用：</p><table><thead><tr><th>字段</th><th>含义</th></tr></thead><tbody>'+
+[['msIsdn','本机卡号'],['phNum','对方号码'],['smsBd','短信内容'],['smsTs','短信时间'],['scName','运营商'],['slot','卡槽 1/2'],['devId','设备 ID'],['ip','设备 IP'],['ssid','WiFi 名'],['telStartTs','来电时间'],['telMediaId','录音 ID'],['telDir','通话方向 0/1']].map(x=>'<tr><td><code>{{'+x[0]+'}}</code></td><td>'+x[1]+'</td></tr>').join('')+
+'</tbody></table><p class="hint" style="margin-top:10px">时间格式化：<code>{{smsTs|$ts2yyyymmddhhmmss()}}</code>；JSON 转义：<code>{{smsBd|$jsonEscape()}}</code></p>';foot='<button class="ghost" onclick="closeModal()">关闭</button>';}
 if(name==='numbers'){body='<table><thead><tr><th>设备</th><th>SIM1</th><th>SIM2</th><th>企微 key</th></tr></thead><tbody>'+DEVS.map(d=>{const id=d.id||d.ip,r=RULES[id]||{},k=typeof r==='string'?r:(r.wecomKey||'');return '<tr><td>'+esc(d.name||d.ip)+'</td><td>'+esc(d.SIM1_PHNUM||d.sim1||'-')+'</td><td>'+esc(d.SIM2_PHNUM||d.sim2||'-')+'</td><td><input data-r="key" data-id="'+esc(id)+'" value="'+esc(k)+'" style="width:160px"></td></tr>';}).join('')+'</tbody></table>';foot='<button class="ghost" onclick="closeModal()">取消</button><button onclick="saveRules()">保存规则</button>';}
 if(name==='manage'){body='<label>批量分组名</label><div class="row"><input id="groupName" placeholder="分组名" style="flex:1"><button class="sm" onclick="batchGroup()">设置分组</button></div><label>导入 IP（每行一个，或逗号分隔）</label><textarea id="importText"></textarea><div class="row"><button class="sm" onclick="importDevs()">导入 IP</button><button class="sm ghost" onclick="exportDevs()">导出清单</button></div>';foot='<button class="ghost" onclick="closeModal()">关闭</button><button class="danger" onclick="deleteSel()">删除选中</button>';}
 $('mBody').innerHTML=body;$('mFoot').innerHTML=foot;$('mask').classList.add('on');}

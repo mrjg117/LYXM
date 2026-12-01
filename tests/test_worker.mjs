@@ -57,7 +57,7 @@ const jsonOf = async (r) => r.json();
 let r = await worker.fetch(req("/"), env, ctx);
 let text = await r.text();
 check("page loads", r.status === 200 && text.includes("批量设置"), r.status);
-check("page has new controls", ["wifi-set", "sim-set", "forward-set", "config-regex", "ttsPhone", "importDevs"]
+check("page has new controls", ["forward-set", "template-patch", "settings-write", "backup", "pwd-admin", "reboot", "importDevs", "method", "tplId"]
   .every((k) => text.includes(k)));
 r = await worker.fetch(req("/api/state", "GET", undefined, ""), env, ctx);
 check("auth required", r.status === 401, r.status);
