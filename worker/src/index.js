@@ -78,6 +78,20 @@ async function hashText(s) {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
 
+// 设备列表变更后同步清理转发规则
+async function pruneRules(KV, devices) {
+  const ids = new Set(devices.map((d) => d.id || d.ip));
+  const rules = await getJSON(KV, K.rules, {});
+  const next = {};
+  for (const [k, v] of Object.entries(rules)) if (ids.has(k)) next[k] = v;
+  await KV.put(K.rules, JSON.stringify(next));
+}
+
+function parseIps(input) {
+  const raw = Array.isArray(input) ? input : String(input || "").split(/[\r\n,; \t]+/);
+  return [...new Set(raw.map((s) => String(s).trim()).filter((s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s)))];
+}
+
 // ---------------- 路由 ----------------
 export default {
   async fetch(request, env, ctx) {
@@ -137,12 +151,40 @@ export default {
       return ok();
     }
 
-    // 保存设备（增删改）
+    // 保存设备（增删改），同步清理失效规则
     if (p === "/api/devices" && request.method === "POST") {
       const b = await request.json();
       if (!Array.isArray(b.devices)) return fail("devices 必须是数组");
       await env.KV.put(K.devices, JSON.stringify(b.devices));
+      await pruneRules(env.KV, b.devices);
       return ok({ count: b.devices.length });
+    }
+
+    // 批量导入设备（IP 列表，已存在的保留别名/分组）
+    if (p === "/api/devices/import" && request.method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      const ips = parseIps(b.ips ?? b.text);
+      if (!ips.length) return fail("没有合法 IP");
+      const old = await getJSON(env.KV, K.devices, []);
+      const byIp = new Map(old.map((d) => [d.ip, d]));
+      for (const ip of ips) {
+        const prev = byIp.get(ip) || {};
+        byIp.set(ip, { ...prev, ip, id: prev.id || ip, name: prev.name || ip });
+      }
+      const merged = [...byIp.values()];
+      await env.KV.put(K.devices, JSON.stringify(merged));
+      return ok({ added: ips.length, total: merged.length, devices: merged });
+    }
+
+    // 批量删除设备（只删控制台记录，不影响板子）
+    if (p === "/api/devices/delete" && request.method === "POST") {
+      const b = await request.json();
+      const ids = new Set(b.ids || []);
+      const old = await getJSON(env.KV, K.devices, []);
+      const next = old.filter((d) => !ids.has(d.id || d.ip));
+      await env.KV.put(K.devices, JSON.stringify(next));
+      await pruneRules(env.KV, next);
+      return ok({ removed: old.length - next.length, total: next.length });
     }
 
     // 保存转发规则
@@ -178,7 +220,8 @@ export default {
       return ok({ found: list.length, total: merged.length, devices: merged });
     }
 
-    // 批量操作：sms / ota-check / ota-upgrade / forward-config
+    // 批量操作：sms / dial / wifi-set / sim-set / forward-set /
+    //           config-read / config-write / config-regex / ota-check / ota-upgrade / status
     if (p === "/api/batch" && request.method === "POST") {
       const b = await request.json();
       const action = b.action;
@@ -187,6 +230,12 @@ export default {
       const cfg = await getJSON(env.KV, K.config, {});
       const picked = devices.filter((d) => ids.includes(d.id || d.ip));
       if (!picked.length) return fail("未选择设备");
+
+      const extra = {};
+      const keys = ["phone", "content", "wifi_ssid", "wifi_pwd", "sim1", "sim2",
+                    "method", "forward", "pattern", "replacement", "flags", "preview",
+                    "profile", "tts", "duration", "tts_times", "tts_pause", "after_action"];
+      for (const k of keys) if (b[k] !== undefined) extra[k] = b[k];
 
       const results = [];
       // 并发但限量：每批 8 个，避免隧道/板子压力过大
@@ -199,8 +248,7 @@ export default {
               user: d.user || cfg.deviceUser || "admin",
               password: d.pass || cfg.devicePass || "admin",
               slot: b.slot || 1,
-              phone: b.phone,
-              content: b.content,
+              ...extra,
             };
             const r = await agentCall(env, `/cmd/${action}`, { method: "POST", body: JSON.stringify(payload) });
             return { id: d.id || d.ip, ip: d.ip, ...r };
@@ -230,17 +278,19 @@ function htmlPage() {
 <style>
 :root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--line:#282d38;--fg:#e6e9ef;--mut:#8b93a7;--acc:#4f8cff;--ok:#3fb950;--err:#f85149}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-.wrap{max-width:1100px;margin:0 auto;padding:20px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mut);font-size:12px;margin-bottom:18px}
+.wrap{max-width:1180px;margin:0 auto;padding:20px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mut);font-size:12px;margin-bottom:18px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
 .card h2{font-size:14px;margin:0 0 12px;color:var(--mut);font-weight:600}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
-input,select{background:#0b0d12;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px}
-input[type=text]{min-width:140px}input.grow{flex:1}
+input,select,textarea{background:#0b0d12;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px}
+input[type=text]{min-width:120px}input.grow{flex:1}textarea{width:100%;min-height:56px;resize:vertical;font:12px/1.5 ui-monospace,monospace}
 button{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:8px 14px;font-size:13px;cursor:pointer}
 button.ghost{background:#232834;color:var(--fg)}button.danger{background:var(--err)}button:disabled{opacity:.5;cursor:not-allowed}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:500}
-.tag{font-size:11px;color:var(--ok)}.log{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace;color:var(--mut);max-height:220px;overflow:auto}
+.log{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace;color:var(--mut);max-height:260px;overflow:auto}
 .hint{font-size:12px;color:var(--mut);margin-top:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:12px}
+.box{border:1px solid var(--line);border-radius:8px;padding:12px}.box h3{font-size:13px;margin:0 0 10px;color:var(--fg)}
 </style></head><body><div class="wrap">
 <h1>绿邮批量控制台</h1><div class="sub">云上 Worker + KV · 批量控制经 NAS 隧道 · 短信转发企微群</div>
 
@@ -260,13 +310,57 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 <div class="card"><h2>设备列表</h2>
 <table><thead><tr><th></th><th>IP</th><th>名称</th><th>分组</th><th>设备ID</th><th>卡1</th><th>卡2</th><th>企微key</th></tr></thead>
 <tbody id="devBody"></tbody></table>
-<div class="row" style="margin-top:10px"><input id="smsPhone" placeholder="目标手机号" style="width:130px">
+<div class="row" style="margin-top:10px"><input id="smsPhone" placeholder="短信目标号" style="width:130px">
 <input id="smsText" class="grow" placeholder="短信内容">
 <select id="slot"><option value="1">卡1</option><option value="2">卡2</option></select>
 <button onclick="batch('sms')">批量发短信</button>
 <button class="ghost" onclick="batch('ota-check')">检查OTA</button>
 <button class="ghost" onclick="batch('ota-upgrade')">批量升级</button>
+<button class="ghost" onclick="batch('status')">批量状态</button>
 <button class="ghost" onclick="saveRules()">保存规则</button></div></div>
+
+<div class="card"><h2>批量设置</h2><div class="grid">
+<div class="box"><h3>WiFi</h3>
+<div class="row"><input id="wifiSsid" placeholder="新 SSID" style="width:150px"><input id="wifiPwd" placeholder="新密码" style="width:150px"></div>
+<button onclick="batch('wifi-set')">批量改 WiFi</button></div>
+
+<div class="box"><h3>SIM 备注号</h3>
+<div class="row"><input id="sim1" placeholder="SIM1 号" style="width:130px"><input id="sim2" placeholder="SIM2 号" style="width:130px"></div>
+<button onclick="batch('sim-set')">批量改 SIM 号</button></div>
+
+<div class="box"><h3>转发配置</h3>
+<div class="row"><select id="method">
+<option value="90">90 = 本控制台 WEB 接口</option>
+<option value="10">10 = 企业微信机器人</option>
+<option value="11">11 = 钉钉</option>
+<option value="16">16 = 飞书</option>
+<option value="21">21 = Server酱 Turbo</option>
+<option value="22">22 = Server酱 3</option>
+<option value="30">30 = PushPlus</option>
+<option value="35">35 = WxPusher</option>
+<option value="1">1 = Bark</option>
+<option value="8">8 = SMTP 邮件</option>
+<option value="0">0 = 关闭转发</option>
+</select><button class="ghost" onclick="pointToConsole()">一键指向本控制台</button></div>
+<textarea id="forwardJson" placeholder='{"WDF_CWH_URL1":"https://..."}'></textarea>
+<button onclick="batch('forward-set')">批量写转发</button></div>
+
+<div class="box"><h3>配置正则替换</h3>
+<div class="row"><input id="pattern" placeholder="正则，如 OLD_HOST" style="width:150px"><input id="replacement" placeholder="替换为" style="width:130px"><input id="flags" placeholder="标志 ims" style="width:70px"></div>
+<div class="row"><button class="ghost" onclick="batch('config-read')">读取配置</button>
+<button class="ghost" onclick="batch('config-regex',true)">预览</button>
+<button onclick="batch('config-regex')">批量替换并写入</button></div></div>
+
+<div class="box"><h3>TTS 拨号</h3>
+<div class="row"><input id="ttsPhone" placeholder="目标号" style="width:120px"><input id="ttsText" class="grow" placeholder="播报内容"></div>
+<div class="row"><input id="ttsDur" placeholder="时长 175" style="width:90px"><input id="ttsTimes" placeholder="次数 2" style="width:80px"><input id="ttsPause" placeholder="间隔 1" style="width:80px"><input id="ttsAfter" placeholder="after 1" style="width:80px"></div>
+<button class="danger" onclick="batch('dial')">批量拨号</button></div>
+
+<div class="box"><h3>设备清单管理</h3>
+<div class="row"><input id="groupName" placeholder="批量分组名" style="width:140px"><button onclick="batchGroup()">设置分组</button></div>
+<div class="row"><textarea id="importText" placeholder="每行一个 IP，或逗号分隔"></textarea></div>
+<div class="row"><button onclick="importDevs()">导入 IP</button><button class="ghost" onclick="exportDevs()">导出清单</button><button class="danger" onclick="deleteSel()">删除选中</button></div></div>
+</div></div>
 
 <div class="card"><h2>结果 / 日志</h2><div class="log" id="log">就绪</div></div>
 </div>
@@ -274,9 +368,9 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 const $=id=>document.getElementById(id);
 let TOKEN=localStorage.getItem('lc_token')||'';
 $('token').value=TOKEN;
-function saveToken(){TOKEN=$('token').value;localStorage.setItem('lc_token',TOKEN);log('口令已设置');}
+function saveToken(){TOKEN=$('token').value;localStorage.setItem('lc_token',TOKEN);log('口令已设置');load();}
 async function api(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Admin-Token':TOKEN},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;}
-function log(s){$('log').textContent+= (typeof s==='string'?s:JSON.stringify(s))+'\n';$('log').scrollTop=1e9;}
+function log(s){$('log').textContent+=(typeof s==='string'?s:JSON.stringify(s,null,1))+'\n';$('log').scrollTop=1e9;}
 let DEVS=[],RULES={};
 async function load(){try{const s=await api('/api/state');DEVS=s.devices;RULES=s.rules;$('cidr').value=s.config.scanCidr||'192.168.1.0/24';$('duser').value=s.config.deviceUser||'admin';$('dpass').value=s.config.devicePass||'admin';$('wkey').placeholder='默认 key：'+(s.config.defaultWecomKey||'环境变量 WECOM_KEY');render();$('hookHint').textContent='板子 WEB 接口 v1 地址：'+location.origin+'/hook/sms?t='+(TOKEN||'<你的口令>')+'  （在板子 /mgr 里填）';}catch(e){log('加载失败：'+e.message)}}
 function render(){$('devBody').innerHTML=DEVS.map((d,i)=>{const r=RULES[d.id||d.ip]||{};const k=typeof r==='string'?r:(r.wecomKey||'');return '<tr><td><input type="checkbox" class="sel" data-i="'+i+'" checked></td>'+
@@ -284,12 +378,29 @@ function render(){$('devBody').innerHTML=DEVS.map((d,i)=>{const r=RULES[d.id||d.
 '<td><input data-f="group" data-i="'+i+'" value="'+(d.group||'')+'" style="width:80px"></td>'+
 '<td>'+(d.id||d.ip)+'</td><td>'+(d.SIM1_PHNUM||d.sim1||'')+'</td><td>'+(d.SIM2_PHNUM||d.sim2||'')+'</td>'+
 '<td><input data-r="key" data-i="'+i+'" value="'+k+'" style="width:120px"></td></tr>';}).join('');}
+function selIds(){return [...document.querySelectorAll('.sel:checked')].map(x=>DEVS[+x.dataset.i].id||DEVS[+x.dataset.i].ip);}
 async function scan(){try{log('扫描中…');const j=await api('/api/scan','POST',{cidr:$('cidr').value,user:$('duser').value,pass:$('dpass').value});log('发现 '+j.found+' 台，共 '+j.total+' 台');await load();}catch(e){log('扫描失败：'+e.message)}}
 async function saveCfg(){try{const b={scanCidr:$('cidr').value,deviceUser:$('duser').value,devicePass:$('dpass').value};if($('wkey').value)b.defaultWecomKey=$('wkey').value;await api('/api/config','POST',b);log('配置已保存');await load();}catch(e){log('保存失败：'+e.message)}}
 async function saveRules(){try{const ids=[...document.querySelectorAll('[data-r="key"]')];ids.forEach(inp=>{const d=DEVS[+inp.dataset.i];const k=inp.value;RULES[d.id||d.ip]=k?{target:'wecom',wecomKey:k}:{target:'none'};});await api('/api/rules','POST',{rules:RULES});log('规则已保存');}catch(e){log('保存失败：'+e.message)}}
 async function saveDevices(){try{await api('/api/devices','POST',{devices:DEVS});log('设备已保存');}catch(e){log('失败：'+e.message)}}
+function parseForward(){try{return JSON.parse($('forwardJson').value||'{}')}catch(e){throw new Error('转发字段不是合法 JSON：'+e.message)}}
+function pointToConsole(){$('method').value='90';$('forwardJson').value=JSON.stringify({LYWEB_API_URL:location.origin+'/hook/sms?t='+(TOKEN||'请填口令')},null,2);log('已填入本控制台地址，勾选设备后点「批量写转发」');}
+async function batch(action,preview){const ids=selIds();if(!ids.length)return log('未选择设备');
+let forward={};try{forward=action==='forward-set'?parseForward():{}}catch(e){return log(e.message)}
+const body={action,ids,slot:+$('slot').value,
+phone:action==='dial'?$('ttsPhone').value:$('smsPhone').value,content:$('smsText').value,
+wifi_ssid:$('wifiSsid').value,wifi_pwd:$('wifiPwd').value,
+sim1:$('sim1').value,sim2:$('sim2').value,
+method:$('method').value,forward:forward,
+pattern:$('pattern').value,replacement:$('replacement').value,flags:$('flags').value,preview:!!preview,
+tts:$('ttsText').value,duration:+$('ttsDur').value||175,tts_times:+$('ttsTimes').value||0,
+tts_pause:+$('ttsPause').value||0,after_action:+$('ttsAfter').value||0};
+try{log('批量 '+action+' '+ids.length+' 台…');const j=await api('/api/batch','POST',body);log(j.results);}catch(e){log('失败：'+e.message)}}
+async function batchGroup(){const ids=selIds();if(!ids.length)return log('未选择设备');DEVS.forEach(d=>{if(ids.includes(d.id||d.ip))d.group=$('groupName').value;});await saveDevices();render();}
+async function deleteSel(){const ids=selIds();if(!ids.length)return log('未选择设备');if(!confirm('删除 '+ids.length+' 台？只删控制台记录，不影响板子'))return;try{const j=await api('/api/devices/delete','POST',{ids});log('已删除 '+j.removed+' 台');await load();}catch(e){log('失败：'+e.message)}}
+async function importDevs(){try{const j=await api('/api/devices/import','POST',{text:$('importText').value});log('导入 '+j.added+' 个 IP，共 '+j.total+' 台');await load();}catch(e){log('失败：'+e.message)}}
+function exportDevs(){log(JSON.stringify(DEVS,null,2));}
 document.addEventListener('change',e=>{const t=e.target;if(t.dataset.f){const d=DEVS[+t.dataset.i];d[t.dataset.f]=t.value;saveDevices();}});
-async function batch(action){const ids=[...document.querySelectorAll('.sel:checked')].map(x=>DEVS[+x.dataset.i].id||DEVS[+x.dataset.i].ip);if(!ids.length)return log('未选择设备');try{log('批量 '+action+' '+ids.length+' 台…');const j=await api('/api/batch','POST',{action,ids,slot:+$('slot').value,phone:$('smsPhone').value,content:$('smsText').value});log(j.results);}catch(e){log('失败：'+e.message)}}
 load();
 </script></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
