@@ -274,133 +274,163 @@ function mask(s) {
 function htmlPage() {
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>绿邮批量控制台</title>
+<title>LYXM · 绿邮批量控制台</title>
 <style>
-:root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--line:#282d38;--fg:#e6e9ef;--mut:#8b93a7;--acc:#4f8cff;--ok:#3fb950;--err:#f85149}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-.wrap{max-width:1180px;margin:0 auto;padding:20px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mut);font-size:12px;margin-bottom:18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
-.card h2{font-size:14px;margin:0 0 12px;color:var(--mut);font-weight:600}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
-input,select,textarea{background:#0b0d12;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px}
-input[type=text]{min-width:120px}input.grow{flex:1}textarea{width:100%;min-height:56px;resize:vertical;font:12px/1.5 ui-monospace,monospace}
-button{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:8px 14px;font-size:13px;cursor:pointer}
-button.ghost{background:#232834;color:var(--fg)}button.danger{background:var(--err)}button:disabled{opacity:.5;cursor:not-allowed}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:500}
-.log{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace;color:var(--mut);max-height:260px;overflow:auto}
-.hint{font-size:12px;color:var(--mut);margin-top:6px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:12px}
-.box{border:1px solid var(--line);border-radius:8px;padding:12px}.box h3{font-size:13px;margin:0 0 10px;color:var(--fg)}
-</style></head><body><div class="wrap">
-<h1>绿邮批量控制台</h1><div class="sub">云上 Worker + KV · 批量控制经 NAS 隧道 · 短信转发企微群</div>
-
-<div class="card"><h2>口令</h2><div class="row">
-<input type="password" id="token" placeholder="管理口令" style="width:180px">
-<button onclick="saveToken()">设置</button></div></div>
-
-<div class="card"><h2>扫描 / 配置</h2>
-<div class="row"><input id="cidr" placeholder="192.168.1.0/24" style="width:150px">
-<input id="duser" placeholder="设备用户 admin" style="width:140px">
-<input id="dpass" placeholder="设备密码 admin" style="width:140px">
-<button onclick="scan()">扫描设备</button></div>
-<div class="row"><input id="wkey" class="grow" placeholder="默认企微机器人 key（留空用环境变量 WECOM_KEY）">
-<button onclick="saveCfg()">保存配置</button></div>
-<div class="hint" id="hookHint"></div></div>
-
-<div class="card"><h2>设备列表</h2>
-<table><thead><tr><th></th><th>IP</th><th>名称</th><th>分组</th><th>设备ID</th><th>卡1</th><th>卡2</th><th>企微key</th></tr></thead>
-<tbody id="devBody"></tbody></table>
-<div class="row" style="margin-top:10px"><input id="smsPhone" placeholder="短信目标号" style="width:130px">
-<input id="smsText" class="grow" placeholder="短信内容">
-<select id="slot"><option value="1">卡1</option><option value="2">卡2</option></select>
-<button onclick="batch('sms')">批量发短信</button>
-<button class="ghost" onclick="batch('ota-check')">检查OTA</button>
-<button class="ghost" onclick="batch('ota-upgrade')">批量升级</button>
-<button class="ghost" onclick="batch('status')">批量状态</button>
-<button class="ghost" onclick="saveRules()">保存规则</button></div></div>
-
-<div class="card"><h2>批量设置</h2><div class="grid">
-<div class="box"><h3>WiFi</h3>
-<div class="row"><input id="wifiSsid" placeholder="新 SSID" style="width:150px"><input id="wifiPwd" placeholder="新密码" style="width:150px"></div>
-<button onclick="batch('wifi-set')">批量改 WiFi</button></div>
-
-<div class="box"><h3>SIM 备注号</h3>
-<div class="row"><input id="sim1" placeholder="SIM1 号" style="width:130px"><input id="sim2" placeholder="SIM2 号" style="width:130px"></div>
-<button onclick="batch('sim-set')">批量改 SIM 号</button></div>
-
-<div class="box"><h3>转发配置</h3>
-<div class="row"><select id="method">
-<option value="90">90 = 本控制台 WEB 接口</option>
-<option value="10">10 = 企业微信机器人</option>
-<option value="11">11 = 钉钉</option>
-<option value="16">16 = 飞书</option>
-<option value="21">21 = Server酱 Turbo</option>
-<option value="22">22 = Server酱 3</option>
-<option value="30">30 = PushPlus</option>
-<option value="35">35 = WxPusher</option>
-<option value="1">1 = Bark</option>
-<option value="8">8 = SMTP 邮件</option>
-<option value="0">0 = 关闭转发</option>
-</select><button class="ghost" onclick="pointToConsole()">一键指向本控制台</button></div>
-<textarea id="forwardJson" placeholder='{"WDF_CWH_URL1":"https://..."}'></textarea>
-<button onclick="batch('forward-set')">批量写转发</button></div>
-
-<div class="box"><h3>配置正则替换</h3>
-<div class="row"><input id="pattern" placeholder="正则，如 OLD_HOST" style="width:150px"><input id="replacement" placeholder="替换为" style="width:130px"><input id="flags" placeholder="标志 ims" style="width:70px"></div>
-<div class="row"><button class="ghost" onclick="batch('config-read')">读取配置</button>
-<button class="ghost" onclick="batch('config-regex',true)">预览</button>
-<button onclick="batch('config-regex')">批量替换并写入</button></div></div>
-
-<div class="box"><h3>TTS 拨号</h3>
-<div class="row"><input id="ttsPhone" placeholder="目标号" style="width:120px"><input id="ttsText" class="grow" placeholder="播报内容"></div>
-<div class="row"><input id="ttsDur" placeholder="时长 175" style="width:90px"><input id="ttsTimes" placeholder="次数 2" style="width:80px"><input id="ttsPause" placeholder="间隔 1" style="width:80px"><input id="ttsAfter" placeholder="after 1" style="width:80px"></div>
-<button class="danger" onclick="batch('dial')">批量拨号</button></div>
-
-<div class="box"><h3>设备清单管理</h3>
-<div class="row"><input id="groupName" placeholder="批量分组名" style="width:140px"><button onclick="batchGroup()">设置分组</button></div>
-<div class="row"><textarea id="importText" placeholder="每行一个 IP，或逗号分隔"></textarea></div>
-<div class="row"><button onclick="importDevs()">导入 IP</button><button class="ghost" onclick="exportDevs()">导出清单</button><button class="danger" onclick="deleteSel()">删除选中</button></div></div>
-</div></div>
-
-<div class="card"><h2>结果 / 日志</h2><div class="log" id="log">就绪</div></div>
+:root{color-scheme:dark;--primary:#3b82f6;--primary-dark:#2563eb;--primary-glow:rgba(59,130,246,.25);--success:#22c55e;--success-glow:rgba(34,197,94,.2);--danger:#ef4444;--danger-glow:rgba(239,68,68,.2);--warning:#f59e0b;--warning-glow:rgba(245,158,11,.2);--bg:#0b0f19;--surface:#111827;--card:#1a2035;--card-hover:#243050;--input:#0f1629;--fg:#f1f5f9;--mut:#94a3b8;--dim:#64748b;--line:#1e293b;--line2:#334155;--r:10px;--r-lg:14px}
+body.light{--bg:#f8fafc;--surface:#f1f5f9;--card:#fff;--card-hover:#f8fafc;--input:#f1f5f9;--fg:#0f172a;--mut:#475569;--dim:#94a3b8;--line:#e2e8f0;--line2:#cbd5e1}
+*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--fg);font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+input,select,textarea{background:var(--input);border:1px solid var(--line);border-radius:8px;color:var(--fg);padding:9px 12px;font-size:13px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-glow)}
+textarea{width:100%;min-height:70px;resize:vertical;font:12px/1.5 ui-monospace,monospace}
+button{background:linear-gradient(135deg,var(--primary),var(--primary-dark));color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:13px;cursor:pointer;white-space:nowrap}
+button:hover{box-shadow:0 0 0 3px var(--primary-glow)}button.ghost{background:var(--card);border:1px solid var(--line2);color:var(--fg)}
+button.danger{background:var(--danger)}button.sm{padding:6px 10px;font-size:12px}
+.header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+.brand{display:flex;align-items:center;gap:12px}.logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--primary),#8b5cf6);display:grid;place-items:center;font-weight:800;font-size:15px;color:#fff}
+.brand h1{font-size:17px;letter-spacing:-.02em}.brand p{font-size:12px;color:var(--mut)}
+.head-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.main{max-width:1440px;margin:0 auto;padding:22px 24px 40px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px;display:flex;align-items:center;gap:14px}
+.stat-icon{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;font-size:18px;font-weight:700}
+.stat.online .stat-icon{background:var(--success-glow);color:var(--success)}.stat.offline .stat-icon{background:var(--danger-glow);color:var(--danger)}
+.stat.total .stat-icon{background:var(--primary-glow);color:var(--primary)}.stat.sim .stat-icon{background:var(--warning-glow);color:var(--warning)}
+.stat .v{font-size:24px;font-weight:700;line-height:1.1}.stat .l{font-size:12px;color:var(--mut)}
+.scanbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:16px}
+.scanbar .grow{flex:1;min-width:180px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px;margin-bottom:16px}
+.tabs{display:flex;gap:6px;margin-bottom:14px}.tab{padding:7px 14px;border-radius:8px;background:transparent;color:var(--mut);border:1px solid transparent}
+.tab.active{background:var(--primary-glow);color:var(--primary);border-color:var(--primary)}
+.msg-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.msg-row .grow{flex:1;min-width:200px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:18px 0 10px}
+.toolbar-l,.toolbar-r{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.selbar{display:flex;align-items:center;gap:10px;margin-bottom:12px;color:var(--mut);font-size:13px}
+.tabbar{display:flex;gap:18px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tabbar button{background:none;color:var(--mut);border-radius:0;border-bottom:2px solid transparent;padding:8px 2px}
+.tabbar button.active{color:var(--primary);border-bottom-color:var(--primary)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.device{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px;position:relative}
+.device.sel{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-glow)}
+.device-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.cbx{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--mut);cursor:pointer}.cbx input{width:15px;height:15px;accent-color:var(--primary)}
+.status{font-size:11px;padding:3px 9px;border-radius:20px;background:var(--success-glow);color:var(--success)}
+.status.off{background:var(--danger-glow);color:var(--danger)}
+.dname{font-size:15px;font-weight:700;margin-bottom:2px}.dip{font:12px ui-monospace,monospace;color:var(--mut)}
+.dmac{font:11px ui-monospace,monospace;color:var(--dim);margin-top:2px}
+.sims{margin:12px 0;border-top:1px solid var(--line);padding-top:10px}
+.sim{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}
+.sim .tag{font-size:10px;padding:2px 6px;border-radius:4px;background:var(--primary-glow);color:var(--primary)}
+.sim .op{color:var(--mut)}.sim .sig{margin-left:auto;color:var(--success)}.sim .num{font-family:ui-monospace,monospace}
+.dmeta{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-bottom:10px}
+.dact{display:flex;gap:6px;border-top:1px solid var(--line);padding-top:10px}
+.empty{grid-column:1/-1;text-align:center;padding:60px 20px;color:var(--mut)}.empty b{display:block;color:var(--fg);font-size:16px;margin-bottom:8px}
+.footer{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
+.footer>div{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.footer h3{font-size:12px;color:var(--mut);margin-bottom:8px}.hint{font-size:12px;color:var(--mut);word-break:break-all}
+.log{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace;color:var(--mut);max-height:200px;overflow:auto}
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+.mask.on{display:flex}.modal{background:var(--card);border:1px solid var(--line2);border-radius:var(--r-lg);width:min(560px,100%);max-height:86vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.mhead{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}.mhead h3{font-size:15px}
+.mbody{padding:18px}.mbody .row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+.mbody label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+.mfoot{display:flex;gap:8px;justify-content:flex-end;padding:14px 18px;border-top:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:500}
+</style></head><body>
+<header class="header"><div class="brand"><div class="logo">LY</div><div><h1>LYXM 绿邮批量控制台</h1><p>Worker + KV · NAS 隧道 · 企微群转发</p></div></div>
+<div class="head-actions"><input type="password" id="token" placeholder="管理口令" style="width:150px">
+<button class="sm" onclick="saveToken()">设置口令</button><button class="sm ghost" onclick="load()">刷新</button><button class="sm ghost" onclick="toggleTheme()">主题</button></div></header>
+<main class="main">
+<div class="stats">
+<div class="stat online"><div class="stat-icon">●</div><div><div class="v" id="stOn">0</div><div class="l">在线</div></div></div>
+<div class="stat offline"><div class="stat-icon">●</div><div><div class="v" id="stOff">0</div><div class="l">离线</div></div></div>
+<div class="stat total"><div class="stat-icon">▦</div><div><div class="v" id="stTotal">0</div><div class="l">设备</div></div></div>
+<div class="stat sim"><div class="stat-icon">▤</div><div><div class="v" id="stSim">0</div><div class="l">SIM 卡</div></div></div>
 </div>
+<div class="scanbar"><input id="cidr" placeholder="192.168.1.0/24" style="width:150px">
+<input id="duser" placeholder="设备用户 admin" style="width:130px"><input id="dpass" placeholder="设备密码 admin" style="width:130px">
+<button onclick="scan()">扫描设备</button><input id="wkey" class="grow" placeholder="默认企微 key（留空用环境变量 WECOM_KEY）">
+<button class="ghost" onclick="saveCfg()">保存配置</button></div>
+<section class="panel"><div class="tabs"><button class="tab active" id="tabSms" onclick="setMode('sms')">发短信</button><button class="tab" id="tabDial" onclick="setMode('dial')">TTS 拨号</button></div>
+<div class="msg-row" id="msgSms"><input id="smsPhone" placeholder="目标手机号" style="width:150px"><input id="smsText" class="grow" placeholder="短信内容">
+<select id="slot"><option value="1">卡1</option><option value="2">卡2</option></select><button onclick="batch('sms')">批量发短信</button></div>
+<div class="msg-row" id="msgDial" style="display:none"><input id="ttsPhone" placeholder="目标手机号" style="width:150px"><input id="ttsText" class="grow" placeholder="播报内容">
+<input id="ttsDur" placeholder="时长" style="width:70px"><input id="ttsTimes" placeholder="次数" style="width:60px"><input id="ttsPause" placeholder="间隔" style="width:60px"><input id="ttsAfter" placeholder="after" style="width:60px">
+<button class="danger" onclick="batch('dial')">批量拨号</button></div></section>
+<div class="toolbar"><div class="toolbar-l"><input id="search" placeholder="搜索设备 / IP / 分组 / 号码" style="width:230px">
+<select id="groupFilter" style="width:130px"><option value="">全部分组</option></select></div>
+<div class="toolbar-r"><button class="ghost sm" onclick="openModal('wifi')">WiFi</button><button class="ghost sm" onclick="openModal('ota')">OTA</button>
+<button class="sm" onclick="openModal('config')">批量设置</button><button class="ghost sm" onclick="openModal('numbers')">号码</button>
+<button class="ghost sm" onclick="openModal('manage')">清单</button><button class="danger sm" onclick="deleteSel()">删除</button></div></div>
+<div class="selbar"><label class="cbx"><input type="checkbox" id="selAll" onchange="toggleAll()"> 全选</label><span id="selCount">已选择 0 台</span></div>
+<div class="tabbar"><button class="active">设备列表 (<span id="devCount">0</span>)</button><button onclick="openModal('numbers')">号码列表 (<span id="simCount">0</span>)</button></div>
+<div class="cards" id="cards"></div>
+<div class="footer"><div><h3>板子上报地址（WEB 接口 v1）</h3><div class="hint" id="hookHint"></div></div><div><h3>结果 / 日志</h3><div class="log" id="log">就绪</div></div></div>
+</main>
+<div class="mask" id="mask"><div class="modal"><div class="mhead"><h3 id="mTitle"></h3><button class="sm ghost" onclick="closeModal()">关闭</button></div><div class="mbody" id="mBody"></div><div class="mfoot" id="mFoot"></div></div></div>
 <script>
-const $=id=>document.getElementById(id);
-let TOKEN=localStorage.getItem('lc_token')||'';
-$('token').value=TOKEN;
-function saveToken(){TOKEN=$('token').value;localStorage.setItem('lc_token',TOKEN);log('口令已设置');load();}
+const $=id=>document.getElementById(id);const val=id=>{const e=$(id);return e?e.value:''};
+let TOKEN=localStorage.getItem('lc_token')||''; $('token').value=TOKEN;
+let DEVS=[],RULES={},SEL=new Set(),MODE='sms';
+function log(s){$('log').textContent+=(typeof s==='string'?s:JSON.stringify(s,null,1))+'\\n';$('log').scrollTop=1e9;}
 async function api(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Admin-Token':TOKEN},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;}
-function log(s){$('log').textContent+=(typeof s==='string'?s:JSON.stringify(s,null,1))+'\n';$('log').scrollTop=1e9;}
-let DEVS=[],RULES={};
-async function load(){try{const s=await api('/api/state');DEVS=s.devices;RULES=s.rules;$('cidr').value=s.config.scanCidr||'192.168.1.0/24';$('duser').value=s.config.deviceUser||'admin';$('dpass').value=s.config.devicePass||'admin';$('wkey').placeholder='默认 key：'+(s.config.defaultWecomKey||'环境变量 WECOM_KEY');render();$('hookHint').textContent='板子 WEB 接口 v1 地址：'+location.origin+'/hook/sms?t='+(TOKEN||'<你的口令>')+'  （在板子 /mgr 里填）';}catch(e){log('加载失败：'+e.message)}}
-function render(){$('devBody').innerHTML=DEVS.map((d,i)=>{const r=RULES[d.id||d.ip]||{};const k=typeof r==='string'?r:(r.wecomKey||'');return '<tr><td><input type="checkbox" class="sel" data-i="'+i+'" checked></td>'+
-'<td>'+d.ip+'</td><td><input data-f="name" data-i="'+i+'" value="'+(d.name||'')+'" style="width:100px"></td>'+
-'<td><input data-f="group" data-i="'+i+'" value="'+(d.group||'')+'" style="width:80px"></td>'+
-'<td>'+(d.id||d.ip)+'</td><td>'+(d.SIM1_PHNUM||d.sim1||'')+'</td><td>'+(d.SIM2_PHNUM||d.sim2||'')+'</td>'+
-'<td><input data-r="key" data-i="'+i+'" value="'+k+'" style="width:120px"></td></tr>';}).join('');}
-function selIds(){return [...document.querySelectorAll('.sel:checked')].map(x=>DEVS[+x.dataset.i].id||DEVS[+x.dataset.i].ip);}
-async function scan(){try{log('扫描中…');const j=await api('/api/scan','POST',{cidr:$('cidr').value,user:$('duser').value,pass:$('dpass').value});log('发现 '+j.found+' 台，共 '+j.total+' 台');await load();}catch(e){log('扫描失败：'+e.message)}}
-async function saveCfg(){try{const b={scanCidr:$('cidr').value,deviceUser:$('duser').value,devicePass:$('dpass').value};if($('wkey').value)b.defaultWecomKey=$('wkey').value;await api('/api/config','POST',b);log('配置已保存');await load();}catch(e){log('保存失败：'+e.message)}}
-async function saveRules(){try{const ids=[...document.querySelectorAll('[data-r="key"]')];ids.forEach(inp=>{const d=DEVS[+inp.dataset.i];const k=inp.value;RULES[d.id||d.ip]=k?{target:'wecom',wecomKey:k}:{target:'none'};});await api('/api/rules','POST',{rules:RULES});log('规则已保存');}catch(e){log('保存失败：'+e.message)}}
+function saveToken(){TOKEN=$('token').value;localStorage.setItem('lc_token',TOKEN);log('口令已设置');load();}
+function toggleTheme(){document.body.classList.toggle('light');}
+function setMode(m){MODE=m;$('msgSms').style.display=m==='sms'?'flex':'none';$('msgDial').style.display=m==='dial'?'flex':'none';$('tabSms').classList.toggle('active',m==='sms');$('tabDial').classList.toggle('active',m==='dial');}
+async function load(){try{const s=await api('/api/state');DEVS=s.devices;RULES=s.rules;
+$('cidr').value=s.config.scanCidr||'192.168.1.0/24';$('duser').value=s.config.deviceUser||'admin';$('dpass').value=s.config.devicePass||'admin';$('wkey').placeholder='默认 key：'+(s.config.defaultWecomKey||'环境变量 WECOM_KEY');
+if(!SEL.size)DEVS.forEach(d=>SEL.add(d.id||d.ip));
+render();$('hookHint').textContent=location.origin+'/hook/sms?t='+(TOKEN||'<你的口令>')+'  （填到板子 /mgr 的转发配置）';
+}catch(e){log('加载失败：'+e.message)}}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');}
+function visible(){const q=val('search').toLowerCase(),g=val('groupFilter');return DEVS.filter(d=>{const id=d.id||d.ip;const hay=(d.ip+' '+(d.name||'')+' '+(d.group||'')+' '+(d.SIM1_PHNUM||'')+' '+(d.SIM2_PHNUM||'')).toLowerCase();return (!q||hay.includes(q))&&(!g||(d.group||'auto')===g);});}
+function render(){
+$('stTotal').textContent=DEVS.length;$('stOn').textContent=DEVS.length;$('stOff').textContent=0;
+$('stSim').textContent=DEVS.reduce((n,d)=>n+((d.SIM1_PHNUM||d.sim1)?1:0)+((d.SIM2_PHNUM||d.sim2)?1:0),0);
+$('devCount').textContent=DEVS.length;$('simCount').textContent=$('stSim').textContent;
+const groups=[...new Set(DEVS.map(d=>d.group||'auto'))],cur=val('groupFilter');$('groupFilter').innerHTML='<option value="">全部分组</option>'+groups.map(g=>'<option value="'+esc(g)+'"'+(cur===g?' selected':'')+'>'+esc(g)+'</option>').join('');
+const list=visible();$('cards').innerHTML=list.length?list.map(d=>{const id=d.id||d.ip,n1=d.SIM1_PHNUM||d.sim1||'',n2=d.SIM2_PHNUM||d.sim2||'';const sim=(tag,num,op)=>'<div class="sim"><span class="tag">'+tag+'</span><span class="op">'+esc(op||'')+'</span><span class="num">'+esc(num||'-')+'</span></div>';
+return '<div class="device'+(SEL.has(id)?' sel':'')+'"><div class="device-top"><label class="cbx"><input type="checkbox" class="sel" data-id="'+esc(id)+'"'+(SEL.has(id)?' checked':'')+'> 选择</label><span class="status">在线</span></div>'+
+'<div class="dname">'+esc(d.name||d.ip)+'</div><div class="dip">'+esc(d.ip)+'</div><div class="dmac">ID '+esc(id)+' · '+esc(d.version||'')+'</div>'+
+'<div class="sims">'+(n1?sim('SIM1',n1,d.sta1||d.sim1):'')+(n2?sim('SIM2',n2,d.sta2||d.sim2):'')+'</div>'+
+'<div class="dmeta"><span>'+esc(d.group||'auto')+'</span><span>WiFi '+esc(d.wifi||'-')+'</span></div>'+
+'<div class="dact" data-id="'+esc(id)+'"><button class="sm ghost" onclick="detail(this.parentNode.dataset.id)">详情</button><button class="sm ghost" onclick="rename(this.parentNode.dataset.id)">改名</button><button class="sm ghost" onclick="setGroup(this.parentNode.dataset.id)">分组</button><button class="sm ghost" onclick="delOne(this.parentNode.dataset.id)">删除</button></div></div>';}).join(''):'<div class="empty"><b>暂无设备</b>点上方「扫描设备」添加</div>';
+$('selCount').textContent='已选择 '+SEL.size+' 台';$('selAll').checked=DEVS.length>0&&SEL.size===DEVS.length;}
+function selIds(){return [...SEL];}
+function toggleSel(id,on){if(on)SEL.add(id);else SEL.delete(id);render();}
+function toggleAll(){if($('selAll').checked)DEVS.forEach(d=>SEL.add(d.id||d.ip));else SEL.clear();render();}
+async function scan(){try{log('扫描中…');const j=await api('/api/scan','POST',{cidr:val('cidr'),user:val('duser'),pass:val('dpass')});log('发现 '+j.found+' 台，共 '+j.total+' 台');await load();}catch(e){log('扫描失败：'+e.message)}}
+async function saveCfg(){try{const b={scanCidr:val('cidr'),deviceUser:val('duser'),devicePass:val('dpass')};if(val('wkey'))b.defaultWecomKey=val('wkey');await api('/api/config','POST',b);log('配置已保存');await load();}catch(e){log('保存失败：'+e.message)}}
 async function saveDevices(){try{await api('/api/devices','POST',{devices:DEVS});log('设备已保存');}catch(e){log('失败：'+e.message)}}
-function parseForward(){try{return JSON.parse($('forwardJson').value||'{}')}catch(e){throw new Error('转发字段不是合法 JSON：'+e.message)}}
-function pointToConsole(){$('method').value='90';$('forwardJson').value=JSON.stringify({LYWEB_API_URL:location.origin+'/hook/sms?t='+(TOKEN||'请填口令')},null,2);log('已填入本控制台地址，勾选设备后点「批量写转发」');}
-async function batch(action,preview){const ids=selIds();if(!ids.length)return log('未选择设备');
-let forward={};try{forward=action==='forward-set'?parseForward():{}}catch(e){return log(e.message)}
-const body={action,ids,slot:+$('slot').value,
-phone:action==='dial'?$('ttsPhone').value:$('smsPhone').value,content:$('smsText').value,
-wifi_ssid:$('wifiSsid').value,wifi_pwd:$('wifiPwd').value,
-sim1:$('sim1').value,sim2:$('sim2').value,
-method:$('method').value,forward:forward,
-pattern:$('pattern').value,replacement:$('replacement').value,flags:$('flags').value,preview:!!preview,
-tts:$('ttsText').value,duration:+$('ttsDur').value||175,tts_times:+$('ttsTimes').value||0,
-tts_pause:+$('ttsPause').value||0,after_action:+$('ttsAfter').value||0};
+async function saveRules(){try{const inputs=[...document.querySelectorAll('[data-r="key"]')];inputs.forEach(inp=>{const id=inp.dataset.id,k=inp.value;RULES[id]=k?{target:'wecom',wecomKey:k}:{target:'none'};});await api('/api/rules','POST',{rules:RULES});log('规则已保存');}catch(e){log('保存失败：'+e.message)}}
+function parseForward(){try{return JSON.parse(val('forwardJson')||'{}')}catch(e){throw new Error('转发字段不是合法 JSON：'+e.message)}}
+function pointToConsole(){const m=$('method');if(m)m.value='90';const f=$('forwardJson');if(f)f.value=JSON.stringify({LYWEB_API_URL:location.origin+'/hook/sms?t='+(TOKEN||'请填口令')},null,2);log('已填入本控制台地址，点「批量写转发」');}
+async function batch(action,preview){const ids=selIds();if(!ids.length)return log('未选择设备');let forward={};try{forward=action==='forward-set'?parseForward():{}}catch(e){return log(e.message)}
+const body={action,ids,slot:+(val('slot')||1),phone:action==='dial'?val('ttsPhone'):val('smsPhone'),content:val('smsText'),
+wifi_ssid:val('wifiSsid'),wifi_pwd:val('wifiPwd'),sim1:val('sim1'),sim2:val('sim2'),method:val('method'),forward:forward,
+pattern:val('pattern'),replacement:val('replacement'),flags:val('flags'),preview:!!preview,
+tts:val('ttsText'),duration:+(val('ttsDur')||175),tts_times:+(val('ttsTimes')||0),tts_pause:+(val('ttsPause')||0),after_action:+(val('ttsAfter')||0)};
 try{log('批量 '+action+' '+ids.length+' 台…');const j=await api('/api/batch','POST',body);log(j.results);}catch(e){log('失败：'+e.message)}}
-async function batchGroup(){const ids=selIds();if(!ids.length)return log('未选择设备');DEVS.forEach(d=>{if(ids.includes(d.id||d.ip))d.group=$('groupName').value;});await saveDevices();render();}
+async function batchGroup(){const ids=selIds();if(!ids.length)return log('未选择设备');const g=val('groupName');DEVS.forEach(d=>{if(ids.includes(d.id||d.ip))d.group=g;});await saveDevices();closeModal();render();}
 async function deleteSel(){const ids=selIds();if(!ids.length)return log('未选择设备');if(!confirm('删除 '+ids.length+' 台？只删控制台记录，不影响板子'))return;try{const j=await api('/api/devices/delete','POST',{ids});log('已删除 '+j.removed+' 台');await load();}catch(e){log('失败：'+e.message)}}
-async function importDevs(){try{const j=await api('/api/devices/import','POST',{text:$('importText').value});log('导入 '+j.added+' 个 IP，共 '+j.total+' 台');await load();}catch(e){log('失败：'+e.message)}}
+async function delOne(id){if(!confirm('删除 '+id+' 的控制台记录？'))return;await api('/api/devices/delete','POST',{ids:[id]});SEL.delete(id);await load();}
+async function importDevs(){try{const j=await api('/api/devices/import','POST',{text:val('importText')});log('导入 '+j.added+' 个 IP，共 '+j.total+' 台');await load();}catch(e){log('失败：'+e.message)}}
 function exportDevs(){log(JSON.stringify(DEVS,null,2));}
-document.addEventListener('change',e=>{const t=e.target;if(t.dataset.f){const d=DEVS[+t.dataset.i];d[t.dataset.f]=t.value;saveDevices();}});
+async function rename(id){const d=DEVS.find(x=>(x.id||x.ip)===id);if(!d)return;const v=prompt('设备名称',d.name||d.ip);if(v===null)return;d.name=v;await saveDevices();render();}
+async function setGroup(id){const d=DEVS.find(x=>(x.id||x.ip)===id);if(!d)return;const v=prompt('分组',d.group||'');if(v===null)return;d.group=v;await saveDevices();render();}
+function openModal(name){const titles={wifi:'批量改 WiFi',ota:'OTA 批量操作',config:'批量设置',numbers:'号码与转发规则',manage:'设备清单管理'};$('mTitle').textContent=titles[name]||'';
+let body='',foot='';
+if(name==='wifi'){body='<label>新 SSID</label><input id="wifiSsid" style="width:100%"><label>新密码</label><input id="wifiPwd" style="width:100%"><p class="hint" style="margin-top:10px">注意：若改的是板子当前联网的 AP，会导致断连。</p>';foot='<button class="ghost" onclick="closeModal()">取消</button><button onclick="batch(\\'wifi-set\\');closeModal()">批量写入</button>';}
+if(name==='ota'){body='<p class="hint">先检查版本，确认后再升级。</p>';foot='<button class="ghost" onclick="closeModal()">取消</button><button class="ghost" onclick="batch(\\'ota-check\\')">检查版本</button><button onclick="batch(\\'ota-upgrade\\')">批量升级</button>';}
+if(name==='config'){body='<label>SIM1 / SIM2 备注号</label><div class="row"><input id="sim1" placeholder="SIM1" style="width:45%"><input id="sim2" placeholder="SIM2" style="width:45%"></div><button class="sm ghost" onclick="batch(\\'sim-set\\')">批量写 SIM 号</button><hr style="border:0;border-top:1px solid var(--line);margin:16px 0">'+
+'<label>转发方式</label><div class="row"><select id="method" style="flex:1"><option value="90">90 本控制台 WEB 接口</option><option value="10">10 企业微信</option><option value="11">11 钉钉</option><option value="16">16 飞书</option><option value="21">21 Server酱 Turbo</option><option value="22">22 Server酱 3</option><option value="30">30 PushPlus</option><option value="35">35 WxPusher</option><option value="1">1 Bark</option><option value="8">8 SMTP</option><option value="0">0 关闭</option></select><button class="sm ghost" onclick="pointToConsole()">指向本控制台</button></div><label>转发字段 JSON</label><textarea id="forwardJson" placeholder=\\'{"WDF_CWH_URL1":"https://..."}\\'></textarea><button class="sm" onclick="batch(\\'forward-set\\')">批量写转发</button><hr style="border:0;border-top:1px solid var(--line);margin:16px 0">'+
+'<label>配置正则替换（先预览再写入）</label><div class="row"><input id="pattern" placeholder="正则" style="flex:1"><input id="replacement" placeholder="替换为" style="flex:1"><input id="flags" placeholder="标志" style="width:60px"></div><div class="row"><button class="sm ghost" onclick="batch(\\'config-read\\')">读取配置</button><button class="sm ghost" onclick="batch(\\'config-regex\\',true)">预览</button><button class="sm" onclick="batch(\\'config-regex\\')">替换并写入</button></div><p class="hint" style="margin-top:8px">写入是全量覆盖配置，务必先预览。</p>';foot='<button class="ghost" onclick="closeModal()">关闭</button>';}
+if(name==='numbers'){body='<table><thead><tr><th>设备</th><th>SIM1</th><th>SIM2</th><th>企微 key</th></tr></thead><tbody>'+DEVS.map(d=>{const id=d.id||d.ip,r=RULES[id]||{},k=typeof r==='string'?r:(r.wecomKey||'');return '<tr><td>'+esc(d.name||d.ip)+'</td><td>'+esc(d.SIM1_PHNUM||d.sim1||'-')+'</td><td>'+esc(d.SIM2_PHNUM||d.sim2||'-')+'</td><td><input data-r="key" data-id="'+esc(id)+'" value="'+esc(k)+'" style="width:160px"></td></tr>';}).join('')+'</tbody></table>';foot='<button class="ghost" onclick="closeModal()">取消</button><button onclick="saveRules()">保存规则</button>';}
+if(name==='manage'){body='<label>批量分组名</label><div class="row"><input id="groupName" placeholder="分组名" style="flex:1"><button class="sm" onclick="batchGroup()">设置分组</button></div><label>导入 IP（每行一个，或逗号分隔）</label><textarea id="importText"></textarea><div class="row"><button class="sm" onclick="importDevs()">导入 IP</button><button class="sm ghost" onclick="exportDevs()">导出清单</button></div>';foot='<button class="ghost" onclick="closeModal()">关闭</button><button class="danger" onclick="deleteSel()">删除选中</button>';}
+$('mBody').innerHTML=body;$('mFoot').innerHTML=foot;$('mask').classList.add('on');}
+function closeModal(){$('mask').classList.remove('on');}
+function detail(id){const d=DEVS.find(x=>(x.id||x.ip)===id);if(!d)return;openModal('numbers');$('mTitle').textContent='设备详情 · '+esc(d.name||d.ip);$('mBody').innerHTML='<p><b>IP：</b>'+esc(d.ip)+'</p><p><b>设备ID：</b>'+esc(d.id||d.ip)+'</p><p><b>版本：</b>'+esc(d.version||'')+'</p><p><b>WiFi：</b>'+esc(d.wifi||'')+'</p><p><b>SIM1：</b>'+esc(d.SIM1_PHNUM||d.sim1||'-')+' '+esc(d.sta1||'')+'</p><p><b>SIM2：</b>'+esc(d.SIM2_PHNUM||d.sim2||'-')+' '+esc(d.sta2||'')+'</p>';$('mFoot').innerHTML='<button class="ghost" onclick="closeModal()">关闭</button>';}
+document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList.contains('sel'))toggleSel(e.target.dataset.id,e.target.checked);});
+$('search').addEventListener('input',render);$('groupFilter').addEventListener('change',render);
 load();
 </script></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });

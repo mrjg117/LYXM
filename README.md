@@ -3,6 +3,8 @@
 云上 Worker + KV（只用 KV，无 D1/R2）+ NAS 上的轻量 agent。
 功能：自动扫设备、批量发短信 / 拨号 / 改 WiFi / 改 SIM 号 / 改转发配置 / 正则改配置文件 / OTA、短信转发企微群。
 
+页面结构参考 `lovexme/lvyou_smsweb`：顶栏 + 统计卡 + 消息面板 + 工具栏 + 设备卡片网格 + 弹窗操作。板子接口也从该项目源码提取，UI 为独立的单文件实现。
+
 ```
 浏览器 ──HTTPS──> Worker(云) ──隧道──> agent(NAS) ──HTTP+Digest──> 绿邮板子
                      │
